@@ -2,6 +2,7 @@ import {empty,localDay,monthOffset,paise} from './ledger.mjs';
 import {parseUPI,paymentLink} from './upi.mjs';
 import {expenseHistory,filterHistory,totalSpent,spendingGroups} from './analysis.mjs';
 import {icons} from './icons.mjs';
+import {apiBaseUrl} from './config.mjs';
 
 const app=document.querySelector('#app'), modal=document.querySelector('#modal');
 const date=localDay();
@@ -18,6 +19,9 @@ const field=(label,name,value='',extra='')=>'<label class="field">'+label+'<inpu
 const suggest='<datalist id="purposes"><option>Food &amp; drinks</option><option>Groceries</option><option>Transport</option><option>Shopping</option><option>Bills</option><option>Health</option><option>Other</option></datalist>';
 const purpose=value=>field('Purpose','purpose',value,'required maxlength="100" list="purposes" placeholder="e.g. Lunch or groceries"')+suggest;
 let state=empty(), revision=0, month=todayMonth, loading=true, failed='', saving=false, scanner=null, sequence=0, raf=0, currentQR=null, draft=null, noticeTimer;
+let apiToken='';
+try{apiToken=sessionStorage.getItem('moneyos.auth.token.v1')||'';}catch{}
+let loginRequired=false;
 try{draft=JSON.parse(sessionStorage.getItem(pendingKey));}catch{}
 const savedExpenses=()=>state.expenses;
 let accountFilter='', query='', allTime=false, analysisOpen=false;
@@ -51,9 +55,9 @@ function render(){
   const history=expenseHistory(state), filters={month:allTime?'':month,account:accountFilter};
   const expenses=filterHistory(history,filters), total=totalSpent(expenses);
   const label=allTime?'All time':monthLabel(month);
-  app.innerHTML='<header class="bar"><div class="wrap"><div class="brand"><span class="mark">'+icon('wallet')+'</span>MoneyOS</div>'+button('Accounts','accounts','landmark')+'</div></header>'+
+  app.innerHTML='<header class="bar"><div class="wrap"><div class="brand"><span class="mark">'+icon('wallet')+'</span>MoneyOS</div><div class="toolbar">'+(apiBaseUrl&&apiToken?button('Sign out','logout','log-out'):'')+button('Accounts','accounts','landmark')+'</div></div></header>'+
   '<main class="wrap"><div class="intro"><div><h1>My expenses</h1><p>See where your money went.</p></div><div class="toolbar">'+button('Scan UPI QR','scan','scan-line','primary')+button('Add expense','add','plus')+'</div></div>'+
-  (failed?'<div class="banner"><p>'+esc(failed)+'</p>'+button('Retry','retry')+'</div>':'')+
+  (failed?'<div class="banner"><p>'+esc(failed)+'</p>'+button(loginRequired?'Sign in':'Retry',loginRequired?'login':'retry')+'</div>':'')+
   (draft?'<div class="banner"><p><strong>Payment awaiting confirmation</strong><br><span class="muted">'+esc(draft.merchant)+' · '+fmt(draft.amount)+'</span></p>'+button('Review payment','review')+'</div>':'')+
   '<section class="summary" aria-label="Spending total"><p>Total spent · '+label+(accountFilter?' · '+esc(accountName(accountFilter)):'')+'</p><strong>'+(loading?'—':fmt(total))+'</strong><small>'+(loading?'Loading expenses…':expenses.length+' '+(expenses.length===1?'expense':'expenses'))+'</small></section>'+
   analysis(history,expenses,total)+
@@ -83,13 +87,30 @@ function tell(message){
 }
 async function load(){
   try{
-    const response=await fetch('/api/ledger',{cache:'no-store'});
+    const response=await apiFetch('/api/ledger');
+    if(response.status===401&&apiBaseUrl){clearToken();loginRequired=true;throw Error('Sign in to load your expenses.');}
     if(!response.ok)throw Error(response.status===401?'Sign in to load your expenses.':'Could not load expenses. Please try again.');
     const result=await response.json();
-    state=result.data;revision=result.revision;failed='';
+    state=result.data;revision=result.revision;failed='';loginRequired=false;
     if(draft&&savedExpenses().some(e=>e.id===draft.id))setDraft(null);
   }catch(error){failed=error.message;}
   finally{loading=false;render();}
+}
+function clearToken(){
+  apiToken='';
+  try{sessionStorage.removeItem('moneyos.auth.token.v1');}catch{}
+}
+function apiFetch(path,options={}){
+  const headers=new Headers(options.headers||{});
+  if(apiToken)headers.set('Authorization','Bearer '+apiToken);
+  return fetch(apiBaseUrl+path,{...options,headers,cache:'no-store'});
+}
+function loginDialog(){
+  show('Sign in to MoneyOS','Use the account credentials configured for your hosted service.',
+    '<form data-form="login"><div class="fields">'+
+    field('Username','username','','required autocomplete="username"')+
+    field('Password','password','','type="password" required autocomplete="current-password"')+
+    '</div>'+errorLine+actions(submit('Sign in'))+'</form>');
 }
 async function save(edit,collection='expenses'){
   if(saving)throw Error('A change is already being saved.');
@@ -98,7 +119,8 @@ async function save(edit,collection='expenses'){
   try{
     for(let i=0;i<2;i++){
       const data=structuredClone(state);edit(data[collection]);
-      const response=await fetch('/api/ledger',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({data,revision})});
+      const response=await apiFetch('/api/ledger',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({data,revision})});
+      if(response.status===401&&apiBaseUrl){clearToken();loginRequired=true;render();throw Error('Your sign-in expired. Sign in again to continue.');}
       if(response.status===409){await load();if(failed)throw Error(failed);continue;}
       const result=await response.json();
       if(!response.ok)throw Error(result.error||'Could not save the expense. Try again.');
@@ -244,6 +266,8 @@ document.addEventListener('click',async event=>{
     }
     if(action==='close')modal.close();
     if(action==='retry')await load();
+    if(action==='login')loginDialog();
+    if(action==='logout'){clearToken();state=empty();revision=0;loading=false;failed='Sign in to load your expenses.';loginRequired=true;render();}
     if(action==='previous'||action==='next'){month=monthOffset(month+'-01',action==='next'?1:-1).slice(0,7);render();}
     if(action==='allTime'){allTime=!allTime;render();}
     if(action==='accounts')accountsDialog();
@@ -268,6 +292,14 @@ modal.addEventListener('submit',async event=>{
   const form=event.target, values=Object.fromEntries(new FormData(form)), control=event.submitter;
   if(control)control.disabled=true;
   try{
+    if(form.dataset.form==='login'){
+      const response=await fetch(apiBaseUrl+'/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:values.username,password:values.password})});
+      const result=await response.json();
+      if(!response.ok)throw Error(result.error||'Sign-in failed.');
+      apiToken=result.token;
+      try{sessionStorage.setItem('moneyos.auth.token.v1',apiToken);}catch{throw Error('This browser cannot save your sign-in session.');}
+      loginRequired=false;modal.close();await load();render();return;
+    }
     if(form.dataset.form==='account'){
       const name=values.name.trim(), last=values.last.trim(), id=form.dataset.id||crypto.randomUUID();
       if(!name||name.length>80||last&&!/^\d{4}$/.test(last))throw Error('Enter a nickname and, optionally, four digits.');

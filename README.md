@@ -26,6 +26,17 @@ Open http://127.0.0.1:3000. The development server uses a local SQLite database 
 
 `npm run build` creates the Cloudflare Worker artifact under `dist`. The private ChatGPT Sites gateway authenticates users and the D1 binding stores user-scoped records. Expense writes use integer paise and optimistic revision checks in an atomic database batch. The existing schema requires no additional migration for the simplified expense collection.
 
+## Deploy the app with Vercel, Render, and MongoDB Atlas
+
+GitHub Pages cannot run the expense API. This deployment uses Vercel for the static interface, Render for the API, and Atlas for persistent storage. MongoDB can be hosted separately from Vercel and Render as long as the Render API can reach it.
+
+1. Import the repository into Vercel. Set `MONEYOS_API_URL` to `https://moneyos-api.onrender.com`, then deploy. If Render later assigns a different hostname, update this variable and redeploy.
+2. Create an Atlas database user with access only to the `moneyos` database. Configure Atlas Network Access to allow connections from Render. Restrict access to Render's outbound addresses when available; if your Render plan has dynamic outbound addresses, use Atlas's `0.0.0.0/0` rule only with a dedicated least-privilege database user and strong password.
+3. In Render, create a Blueprint from this repository and use `render.yaml`. Set `MONGODB_URI`, `MONEYOS_USERNAME`, `MONEYOS_PASSWORD`, `MONEYOS_SESSION_SECRET`, and `MONEYOS_ALLOWED_ORIGINS` in the API service environment. Use the Atlas connection string for `MONGODB_URI`, a unique password of at least 16 characters, a random session secret of at least 32 characters, and the exact Vercel production origin for `MONEYOS_ALLOWED_ORIGINS`. Generate a session secret locally with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`; never commit or share it.
+4. If Render assigned a hostname other than `moneyos-api.onrender.com`, update `MONEYOS_API_URL` in Vercel to the actual API URL and redeploy. Keep the Render CORS origin set to the exact Vercel production origin.
+
+The API stores each ledger item as a MongoDB document and uses a workspace revision plus a MongoDB transaction to preserve atomic updates. One MongoClient is reused by the long-running Render process with the driver's defaults; monitor Atlas `connections.current` and Render instance counts before considering pool changes. Sign-in tokens are held only for the current browser session. Existing SQLite, D1, or ChatGPT Sites records are not automatically copied into Atlas; export and migrate them separately if needed. The free Render service may sleep when idle, so its first request after inactivity can take longer.
+
 ## Self-host on your own server
 
 Use a server with Node.js 22.13 or later, a persistent writable directory, and an HTTPS reverse proxy such as Caddy. The standalone version uses SQLite and password authentication for a single owner. It needs no ChatGPT account or cloud database. This source package contains application files only. A new standalone database starts empty.

@@ -2,14 +2,19 @@
   "name": "moneyos",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "build": "node build.mjs",
     "test": "npm run build && node --test",
     "dev": "npm run build && node local.mjs",
-    "start": "node --env-file-if-exists=.env local.mjs --standalone"
+    "start": "node --env-file-if-exists=.env local.mjs --standalone",
+    "start:api": "node src/mongo-server.mjs"
   },
   "dependencies": {
     "jsqr": "^1.4.0",
-    "lucide": "npm:lucide-static@^0.468.0"
+    "lucide": "npm:lucide-static@^0.468.0",
+    "mongodb": "^7.9.1"
   }
 }

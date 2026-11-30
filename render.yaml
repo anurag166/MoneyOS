@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: moneyos-api
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm run start:api
+    healthCheckPath: /health
+    envVars:
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB
+        value: moneyos
+      - key: MONEYOS_USERNAME
+        sync: false
+      - key: MONEYOS_PASSWORD
+        sync: false
+      - key: MONEYOS_SESSION_SECRET
+        sync: false
+      - key: MONEYOS_ALLOWED_ORIGINS
+        sync: false
