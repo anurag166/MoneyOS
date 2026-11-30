@@ -2,6 +2,7 @@ import {createHash,timingSafeEqual} from 'node:crypto';
 import {createServer} from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
 import worker from './dist/server/index.js';
 
 export function sqlite(path=':memory:'){
@@ -24,7 +25,7 @@ export function sqlite(path=':memory:'){
     close:()=>db.close(),
   };
 }
-if(process.argv[1]===new URL(import.meta.url).pathname){
+if(pathToFileURL(process.argv[1]).href===import.meta.url){
   const arg=name=>{const i=process.argv.indexOf(name);return i<0?undefined:process.argv[i+1];};
   const port=Number(arg('--port')||process.env.PORT||3000);
   const host=arg('--host')||process.env.MONEYOS_BIND||'127.0.0.1';
